@@ -17,7 +17,7 @@ test('зал: ряды 1–9 × 14 мест, проходы после 3 и 11',
   assert.equal(S('1-12').block, 2);
   assert.equal(S('8-1').type, 'recliner');
   assert.equal(S('7-14').type, 'standard');
-  assert.equal(S('9-1').floorY, 1.2);
+  assert.equal(S('9-1').floorY, 3.36); // 8 рядов × 0,42 м
 });
 
 test('метрики 2-4 / 6-8 / 9-12 совпадают с ожиданием ТЗ', () => {
@@ -38,7 +38,7 @@ test('метрики 2-4 / 6-8 / 9-12 совпадают с ожиданием �
 
 test('высота глаз по формуле, поправка ±10 см', () => {
   const f8 = S('6-8');
-  assert.ok(Math.abs(eyeY(f8, 175) - (0.75 + 0.44 + 0.72)) < 1e-9);
+  assert.ok(Math.abs(eyeY(f8, 175) - (5 * 0.42 + 0.44 + 0.72)) < 1e-9);
   assert.ok(Math.abs(eyeY(f8, 195) - eyeY(f8, 155) - 0.168) < 1e-9);
   assert.ok(Math.abs(eyeY(f8, 175, 10) - eyeY(f8, 175) - 0.1) < 1e-9);
 });
@@ -48,20 +48,24 @@ const occ = (mode: 'sold' | 'full' | 'empty', sold = CONTROL_SOLD, seat = '6-8',
   return { sessionId: 'hall-3-test-1945', occupied: o.occupied, heights: o.heights };
 };
 
-test('6-8: голова на 5-8 перекрывает нижнюю полосу при 155 см и не перекрывает при 195 см', () => {
-  const v155 = computeVisibility(hall, S('6-8'), 155, occ('sold'));
-  const v175 = computeVisibility(hall, S('6-8'), 175, occ('sold'));
-  const v195 = computeVisibility(hall, S('6-8'), 195, occ('sold'));
-  assert.ok(v155.bottomVisible < v175.bottomVisible || v155.subtitleVisible < v175.subtitleVisible);
-  assert.ok(v175.subtitleVisible <= v195.subtitleVisible);
-  assert.ok(v155.blockers.some((b) => b.includes('5-8')), `blockers ${v155.blockers}`);
-  assert.equal(v195.subtitlesOk, true);
+test('стадионный подъём: с 6-8 обычный сосед на 5-8 не закрывает экран при 155–195 см, но закрывает ребёнку 120 см', () => {
+  for (const h of [155, 175, 195]) assert.equal(computeVisibility(hall, S('6-8'), h, occ('sold')).subtitlesOk, true, `${h}`);
+  const kid = computeVisibility(hall, S('6-8'), 120, occ('sold'));
+  assert.equal(kid.subtitlesOk, false);
+  assert.ok(kid.blockers.some((b) => b.includes('5-8')), `blockers ${kid.blockers}`);
+});
+
+test('высокий зритель впереди (195 см) закрывает часть строки при 155 см и не закрывает при 195 см', () => {
+  const v155 = computeVisibility(hall, S('6-8'), 155, occ('sold', CONTROL_SOLD, '6-8', true));
+  const v195 = computeVisibility(hall, S('6-8'), 195, occ('sold', CONTROL_SOLD, '6-8', true));
   assert.equal(v155.subtitlesOk, false);
+  assert.ok(v155.bottomVisible < v195.bottomVisible);
+  assert.equal(v195.subtitlesOk, true);
 });
 
 test('снятие продажи 5-8 пересчитывает обзор', () => {
-  const withE8 = computeVisibility(hall, S('6-8'), 155, occ('sold'));
-  const withoutE8 = computeVisibility(hall, S('6-8'), 155, occ('sold', CONTROL_SOLD.filter((s) => s !== '5-8')));
+  const withE8 = computeVisibility(hall, S('6-8'), 120, occ('sold'));
+  const withoutE8 = computeVisibility(hall, S('6-8'), 120, occ('sold', CONTROL_SOLD.filter((s) => s !== '5-8')));
   assert.ok(withoutE8.subtitleVisible > withE8.subtitleVisible);
 });
 

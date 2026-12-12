@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import { type OrderView, formatDate, formatTime } from '@shared';
@@ -355,7 +355,11 @@ export function MyTickets() {
 
 /** Локальный почтовый ящик (статическая версия). В серверном режиме письма — в Mailpit: http://localhost:8025 */
 export function MailBox() {
-  const ref = useRef(localOutbox());
+  const [mails, setMails] = useState<Awaited<ReturnType<typeof localOutbox>>>([]);
+  useEffect(() => {
+    localOutbox().then(setMails);
+  }, []);
+  const ref = { current: mails };
   return (
     <div className="page checkout">
       <h1>Почта (демо)</h1>

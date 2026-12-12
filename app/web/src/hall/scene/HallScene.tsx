@@ -129,6 +129,28 @@ function Room({ hall, quality }: { hall: HallGeometry; quality: 'high' | 'low' }
                 <boxGeometry args={[0.9, 0.012, 0.02]} />
               </mesh>
             ))}
+            {/* промежуточные ступени в проходах: подъём ряда ≈0,4 м делится на 2–3 ступени с подсветкой */}
+            {i > 0 &&
+              aisleX.flatMap((ax) => {
+                const prev = rows[i - 1].floorY;
+                const rise = top - prev;
+                const n = Math.max(1, Math.round(rise / 0.15));
+                const d = Math.min(0.3, (z0 - rows[i - 1].z - 0.1) / n);
+                return Array.from({ length: n - 1 }, (_, k) => {
+                  const h = prev + (rise * (k + 1)) / n;
+                  const zs = z0 - (n - 1 - k) * d;
+                  return (
+                    <group key={`${ax}-${k}`}>
+                      <mesh position={[ax, (prev + h) / 2, zs - d / 2 + 0.001]} material={floorMat}>
+                        <boxGeometry args={[0.92, h - prev, d]} />
+                      </mesh>
+                      <mesh position={[ax, h + 0.006, zs - d + 0.02]} material={aisleLight}>
+                        <boxGeometry args={[0.9, 0.012, 0.02]} />
+                      </mesh>
+                    </group>
+                  );
+                });
+              })}
           </group>
         );
       })}
@@ -441,95 +463,101 @@ function People({ hall, sessionId, occupied, heights, activeSeat, quality }: Omi
 }
 
 function PeopleSet({ people, detail, cap }: { people: { seat: Seat; v: ReturnType<typeof personVariant> }[]; detail: 'hi' | 'mid' | 'lo'; cap: number }) {
-  const seg = detail === 'hi' ? 20 : detail === 'mid' ? 14 : 8;
+  const seg = detail === 'hi' ? 24 : detail === 'mid' ? 16 : 10;
   const geo = useMemo(
     () => ({
-      head: new THREE.SphereGeometry(1, seg, Math.round(seg * 0.75)),
+      sphere: new THREE.SphereGeometry(1, seg, Math.round(seg * 0.75)),
+      small: new THREE.SphereGeometry(1, 10, 8),
       hair: new THREE.SphereGeometry(1, seg, Math.round(seg * 0.75), 0, Math.PI * 2, 0, Math.PI * 0.62),
-      bun: new THREE.SphereGeometry(1, 10, 8),
-      torso: new RoundedBoxGeometry(1, 1, 1, detail === 'lo' ? 1 : 3, 0.22),
-      limb: new THREE.CylinderGeometry(1, 0.85, 1, detail === 'lo' ? 6 : 10),
-      shoulders: new THREE.CapsuleGeometry(0.065, 0.36, detail === 'lo' ? 2 : 4, detail === 'lo' ? 6 : 12).rotateZ(Math.PI / 2),
-      neck: new THREE.CylinderGeometry(1, 1, 1, 10),
+      torso: new RoundedBoxGeometry(1, 1, 1, detail === 'lo' ? 1 : 4, 0.3),
+      limb: new THREE.CylinderGeometry(1, 0.88, 1, detail === 'lo' ? 6 : 12),
+      shoulders: new THREE.CapsuleGeometry(0.065, 0.36, detail === 'lo' ? 2 : 6, detail === 'lo' ? 6 : 14).rotateZ(Math.PI / 2),
+      neck: new THREE.CylinderGeometry(1, 1.15, 1, 12),
+      visor: new RoundedBoxGeometry(1, 1, 1, 2, 0.3),
     }),
     [seg, detail],
   );
   const mats = useMemo(
     () => ({
-      skin: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6 }),
-      hair: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.75 }),
-      cloth: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9 }),
+      skin: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.55 }),
+      hair: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.62, metalness: 0.05 }),
+      cloth: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.92 }),
     }),
     [],
   );
-  const r = {
-    head: useRef<THREE.InstancedMesh>(null),
-    hair: useRef<THREE.InstancedMesh>(null),
-    bun: useRef<THREE.InstancedMesh>(null),
-    torso: useRef<THREE.InstancedMesh>(null),
-    shoulders: useRef<THREE.InstancedMesh>(null),
-    neck: useRef<THREE.InstancedMesh>(null),
-    arms: useRef<THREE.InstancedMesh>(null),
-  };
-  const N = Math.max(cap, 1); // ёмкость постоянная: зрители появляются без пересоздания сцены
+  const keys = ['head', 'ears', 'nose', 'hair', 'extraHair', 'visor', 'hood', 'neck', 'chest', 'belly', 'shoulders', 'upper', 'elbow', 'fore', 'hands'] as const;
+  type K = (typeof keys)[number];
+  const r = Object.fromEntries(keys.map((k) => [k, useRef<THREE.InstancedMesh>(null)])) as Record<K, React.RefObject<THREE.InstancedMesh | null>>;
+  const N = Math.max(cap, 1);
   useLayoutEffect(() => {
     const c = new THREE.Color();
-    let bunI = 0;
-    let armI = 0;
-    people.forEach(({ seat, v }, i) => {
+    const n: Record<K, number> = Object.fromEntries(keys.map((k) => [k, 0])) as Record<K, number>;
+    const put = (k: K, pos: [number, number, number], scale: [number, number, number], color: number, rot?: THREE.Quaternion) => {
+      const m = r[k].current!;
+      setTRS(m, n[k], pos, scale, rot);
+      m.setColorAt(n[k], c.setHex(color));
+      n[k]++;
+    };
+    const seg2 = (k: K, a: [number, number, number], b: [number, number, number], rad: number, color: number) => {
+      segment(r[k].current!, n[k], a, b, rad);
+      r[k].current!.setColorAt(n[k], c.setHex(color));
+      n[k]++;
+    };
+    for (const { seat, v } of people) {
       const L = personLayout(seat, v);
-      setTRS(r.head.current!, i, L.head.c, L.head.r);
-      r.head.current!.setColorAt(i, c.setHex(v.skinColor));
-      // волосы: шапочка/короткие/длинные/кудрявые — описывающий эллипсоид совпадает с расчётным
-      const hr: [number, number, number] = L.hair.r;
-      const rot = new THREE.Quaternion().setFromEuler(new THREE.Euler(v.hair === 'long' ? 0.55 : 0.35, 0, 0));
-      setTRS(r.hair.current!, i, L.hair.c, hr, rot);
-      r.hair.current!.setColorAt(i, c.setHex(v.hair === 'cap' ? v.clothColor : v.hairColor));
-      if (v.hair === 'bun' || v.hair === 'long') {
-        const p: [number, number, number] = v.hair === 'bun' ? [L.head.c[0], L.head.c[1] + 0.04, L.head.c[2] + 0.1] : [L.head.c[0], L.head.c[1] - 0.08, L.head.c[2] + 0.075];
-        const s: [number, number, number] = v.hair === 'bun' ? [0.045, 0.045, 0.045] : [0.08, 0.13, 0.035];
-        setTRS(r.bun.current!, bunI, p, s);
-        r.bun.current!.setColorAt(bunI, c.setHex(v.hairColor));
-        bunI++;
-      }
+      put('head', L.head.c, L.head.r, v.skinColor);
+      for (const e of L.ears) put('ears', e.c, e.r, v.skinColor);
+      put('nose', L.nose.c, L.nose.r, v.skinColor);
+      const tilt = new THREE.Quaternion().setFromEuler(new THREE.Euler(v.hair === 'long' ? 0.5 : v.hair === 'cap' ? 0.15 : 0.35, 0, 0));
+      put('hair', L.hair.c, L.hair.r, v.hair === 'cap' ? v.clothColor : v.hairColor, tilt);
+      if (L.longHair) put('extraHair', L.longHair.c, L.longHair.r, v.hairColor);
+      if (L.bun) put('extraHair', L.bun.c, L.bun.r, v.hairColor);
+      if (L.visor) put('visor', L.visor.c, L.visor.size, v.clothColor, new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.12, 0, 0)));
+      if (L.hood) put('hood', L.hood.c, L.hood.r, v.sleeve);
+      put('neck', L.neck.c, [L.neck.r * 0.8, L.neck.h, L.neck.r * 0.8], v.skinColor);
       const t = L.torso;
-      setTRS(r.torso.current!, i, [(t.min[0] + t.max[0]) / 2, (t.min[1] + t.max[1]) / 2, (t.min[2] + t.max[2]) / 2], [t.max[0] - t.min[0], t.max[1] - t.min[1], t.max[2] - t.min[2]]);
-      r.torso.current!.setColorAt(i, c.setHex(v.clothColor));
+      const midY = L.shoulders.c[1] - 0.2;
+      const cx = (t.min[0] + t.max[0]) / 2;
+      const cz = (t.min[2] + t.max[2]) / 2;
+      const w = t.max[0] - t.min[0];
+      const d = t.max[2] - t.min[2];
+      put('chest', [cx, (midY + t.max[1]) / 2, cz], [w, t.max[1] - midY + 0.04, d], v.clothColor);
+      put('belly', [cx, (t.min[1] + midY) / 2, cz + 0.01], [w * 0.86, midY - t.min[1] + 0.04, d * 0.92], v.clothColor);
       const sh = L.shoulders;
-      setTRS(r.shoulders.current!, i, sh.c, [(2 * sh.halfW + 2 * sh.r) / 0.49, sh.r / 0.065, sh.r / 0.065]);
-      r.shoulders.current!.setColorAt(i, c.setHex(v.clothColor));
-      setTRS(r.neck.current!, i, L.neck.c, [L.neck.r * 0.85, L.neck.h, L.neck.r * 0.85]);
-      r.neck.current!.setColorAt(i, c.setHex(v.skinColor));
+      put('shoulders', sh.c, [(2 * sh.halfW + 2 * sh.r) / 0.49, sh.r / 0.065, sh.r / 0.065], v.clothColor);
       for (const arm of L.arms) {
-        segment(r.arms.current!, armI, arm.from, arm.elbow, 0.045);
-        r.arms.current!.setColorAt(armI++, c.setHex(v.clothColor));
-        segment(r.arms.current!, armI, arm.elbow, arm.hand, 0.04);
-        r.arms.current!.setColorAt(armI++, c.setHex(v.clothColor));
+        seg2('upper', arm.from, arm.elbow, 0.047, v.clothColor);
+        put('elbow', arm.elbow, [0.045, 0.045, 0.045], v.clothColor);
+        seg2('fore', arm.elbow, arm.hand, 0.04, v.sleeve);
+        put('hands', arm.hand, [0.042, 0.024, 0.07], v.skinColor);
       }
-    });
-    const fin = (m: THREE.InstancedMesh | null, n: number) => {
-      if (!m) return;
-      m.count = n;
+    }
+    for (const k of keys) {
+      const m = r[k].current;
+      if (!m) continue;
+      m.count = n[k];
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
-    };
-    fin(r.head.current, people.length);
-    fin(r.hair.current, people.length);
-    fin(r.bun.current, bunI);
-    fin(r.torso.current, people.length);
-    fin(r.shoulders.current, people.length);
-    fin(r.neck.current, people.length);
-    fin(r.arms.current, armI);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [people]);
   return (
     <group>
-      <instancedMesh ref={r.head} args={[geo.head, mats.skin, N]} />
+      <instancedMesh ref={r.head} args={[geo.sphere, mats.skin, N]} />
+      <instancedMesh ref={r.ears} args={[geo.small, mats.skin, N * 2]} />
+      <instancedMesh ref={r.nose} args={[geo.small, mats.skin, N]} />
       <instancedMesh ref={r.hair} args={[geo.hair, mats.hair, N]} />
-      <instancedMesh ref={r.bun} args={[geo.bun, mats.hair, N]} />
-      <instancedMesh ref={r.torso} args={[geo.torso, mats.cloth, N]} />
-      <instancedMesh ref={r.shoulders} args={[geo.shoulders, mats.cloth, N]} />
+      <instancedMesh ref={r.extraHair} args={[geo.sphere, mats.hair, N]} />
+      <instancedMesh ref={r.visor} args={[geo.visor, mats.cloth, N]} />
+      <instancedMesh ref={r.hood} args={[geo.sphere, mats.cloth, N]} />
       <instancedMesh ref={r.neck} args={[geo.neck, mats.skin, N]} />
-      <instancedMesh ref={r.arms} args={[geo.limb, mats.cloth, N * 4]} />
+      <instancedMesh ref={r.chest} args={[geo.torso, mats.cloth, N]} />
+      <instancedMesh ref={r.belly} args={[geo.torso, mats.cloth, N]} />
+      <instancedMesh ref={r.shoulders} args={[geo.shoulders, mats.cloth, N]} />
+      <instancedMesh ref={r.upper} args={[geo.limb, mats.cloth, N * 2]} />
+      <instancedMesh ref={r.elbow} args={[geo.small, mats.cloth, N * 2]} />
+      <instancedMesh ref={r.fore} args={[geo.limb, mats.cloth, N * 2]} />
+      <instancedMesh ref={r.hands} args={[geo.small, mats.skin, N * 2]} />
     </group>
   );
 }

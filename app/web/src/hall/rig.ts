@@ -233,7 +233,7 @@ export class CameraRig {
   private flightPos(top: Pose, seat: Seat, u: number, eye: THREE.Vector3, out: THREE.Vector3) {
     const p0 = top.pos;
     const p1 = new THREE.Vector3(lerp(p0.x, seat.x, 0.4), Math.max(6, p0.y * 0.3), seat.z + 7);
-    const p2 = new THREE.Vector3(seat.x, eye.y + 1.7, seat.z + 2.4);
+    const p2 = new THREE.Vector3(seat.x, eye.y + 2.0, seat.z + 2.4); // над головами ряда сзади при стадионном подъёме
     return bezier(p0, p1, p2, eye, u, out);
   }
 

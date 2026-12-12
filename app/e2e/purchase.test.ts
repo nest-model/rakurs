@@ -63,9 +63,10 @@ test('конфликт: две вкладки бронируют одно мес
   await c.evaluate(() => sessionStorage.setItem('rakurs.owner', 'other-tab-owner'));
   await a.click('[data-seat="2-4"]');
   await c.click('[data-seat="2-4"]');
-  await Promise.all([a.click('[data-testid="buy-btn"]'), c.click('[data-testid="buy-btn"]')]);
+  // вторая вкладка может узнать о брони по живому обновлению раньше клика — тогда кнопка уже выключена
+  await Promise.all([a, c].map((pg) => pg.click('[data-testid="buy-btn"]', { timeout: 3000 }).catch(() => undefined)));
   await a.waitForTimeout(1500);
   const urls = [a.url(), c.url()].filter((u) => u.includes('/checkout/'));
-  assert.equal(urls.length, 1, 'ровно одна бронь');
   await b.close();
+  assert.equal(urls.length, 1, 'ровно одна бронь');
 });

@@ -81,7 +81,10 @@ export function Scanner() {
   const [res, setRes] = useState<ScanResult | null>(null);
   const [offline, setOffline] = useState(false);
   const [cam, setCam] = useState(false);
-  const [demoClock, setDC] = useState(getDemoClock());
+  const [demoClock, setDC] = useState(true);
+  useEffect(() => {
+    getDemoClock().then(setDC);
+  }, []);
   const video = useRef<HTMLVideoElement>(null);
   const lastToken = useRef<{ tok: string; at: number } | null>(null);
   const check = useCallback(async (tok: string) => {

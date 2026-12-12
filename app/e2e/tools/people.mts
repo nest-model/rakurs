@@ -1,0 +1,25 @@
+// Крупные планы зрителей: полный зал, осмотр вправо/вперёд-вниз
+import { launch, BASE } from '../browser.ts';
+const b = await launch();
+const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+await ctx.addInitScript(() => { (window as any).__RAKURS_DEBUG = true; });
+const p = await ctx.newPage();
+await p.goto(BASE + '/demo/hall');
+await p.waitForSelector('[data-seat="6-8"]');
+await p.click('[data-seat="6-8"]');
+await p.click('[data-testid="view-btn"]');
+await p.waitForSelector('[data-testid="seat-sheet"].open', { timeout: 10000 });
+await p.waitForTimeout(600);
+await p.screenshot({ path: 'docs/screens/14-steep-6-8.png' });
+await p.click('[data-testid="viewers-btn"]');
+await p.click('[data-testid="viewers-full"]');
+await p.click('[data-testid="viewers-btn"]');
+await p.waitForTimeout(500);
+await p.screenshot({ path: 'docs/screens/15-full-hall.png' });
+await p.evaluate(() => (window as any).__rig.look(0, -170));
+await p.waitForTimeout(400);
+await p.screenshot({ path: 'docs/screens/16-people-close.png' });
+await p.evaluate(() => (window as any).__rig.look(-330, 40));
+await p.waitForTimeout(400);
+await p.screenshot({ path: 'docs/screens/17-neighbour-right.png' });
+await b.close();

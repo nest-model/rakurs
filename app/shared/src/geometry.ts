@@ -55,7 +55,12 @@ export const DEMO_SEAT_X = [-4.55, -3.93, -3.31, -2.17, -1.55, -0.93, -0.31, 0.3
 export const DEMO_ROW_Z = [4.94, 5.91, 6.88, 7.85, 8.82, 9.8, 10.78, 11.83, 12.88];
 /** Ряды нумеруются цифрами: 1 — ближе всего к экрану. Места 1–14 слева направо при взгляде на экран. */
 export const DEMO_ROWS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
-export const ROW_RISE = 0.15;
+/**
+ * Подъём ряда (стадионный зал). В исходных данных ТЗ было 0,15 м — так выглядит почти плоский зал.
+ * На фото референсных залов по 2–3 ступени на ряд, т.е. ≈0,38–0,42 м. Для реального зала — из обмера.
+ */
+export const ROW_RISE = 0.42;
+export const ROW_RISE_COMFORT = 0.38;
 
 export function seatId(row: string, n: number) {
   return `${row}-${n}`;
@@ -111,7 +116,7 @@ export function buildSmallHall(): HallGeometry {
         type: 'standard',
         x: +(-3.6 + i * 0.6).toFixed(2),
         z: DEMO_ROW_Z[ri],
-        floorY: +(ri * ROW_RISE).toFixed(3),
+        floorY: +(ri * ROW_RISE_COMFORT).toFixed(3),
         cushionY: 0.44,
         yaw: 0,
       });
@@ -197,6 +202,9 @@ export interface PersonVariant {
   clothColor: number;
   skinColor: number;
   lean: number; // небольшой наклон по X
+  hood: boolean; // капюшон толстовки на спине
+  pose: 'armrests' | 'lap'; // руки на подлокотниках или одна рука на коленях
+  sleeve: number; // цвет второго слоя одежды
 }
 
 function hash32(str: string) {
@@ -237,6 +245,9 @@ export function personVariant(sessionId: string, seatIdStr: string, heightCm = D
     clothColor: CLOTH[Math.floor(r() * CLOTH.length)],
     skinColor: SKIN[Math.floor(r() * SKIN.length)],
     lean: (r() - 0.5) * 0.04,
+    hood: r() < 0.3,
+    pose: r() < 0.35 ? 'lap' : 'armrests',
+    sleeve: CLOTH[Math.floor(r() * CLOTH.length)],
   };
 }
 
@@ -244,41 +255,53 @@ export type Primitive =
   | { kind: 'ellipsoid'; c: [number, number, number]; r: [number, number, number]; tag: string }
   | { kind: 'box'; min: [number, number, number]; max: [number, number, number]; tag: string };
 
-/** Позы и размеры частей тела сидящего зрителя (локально к креслу). Используется и 3D, и расчётом. */
+/** Позы и размеры частей тела сидящего зрителя (мировые координаты). Используется и 3D, и расчётом перекрытий. */
 export function personLayout(seat: Seat, v: PersonVariant) {
+  type V = [number, number, number];
   const ey = eyeY(seat, v.heightCm);
   const hs = v.headScale;
-  const headC: [number, number, number] = [seat.x + v.lean, ey + 0.03, seat.z + 0.02];
-  const headR: [number, number, number] = [0.082 * hs, 0.112 * hs, 0.1 * hs];
-  const hairExtra = v.hair === 'curly' ? 0.03 : v.hair === 'bun' ? 0.012 : v.hair === 'cap' ? 0.018 : 0.01;
-  const hairR: [number, number, number] = [headR[0] + hairExtra, headR[1] + hairExtra * 0.9, headR[2] + hairExtra];
-  const hairC: [number, number, number] = [headC[0], headC[1] + 0.012, headC[2] + 0.008];
+  const add = (a: V, b: V): V => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const headC: V = [seat.x + v.lean, ey + 0.03, seat.z + 0.02];
+  const headR: V = [0.08 * hs, 0.11 * hs, 0.098 * hs];
+  const hairExtra = v.hair === 'curly' ? 0.03 : v.hair === 'bun' ? 0.012 : v.hair === 'cap' ? 0.016 : 0.01;
+  const hairR: V = [headR[0] + hairExtra, headR[1] + hairExtra * 0.9, headR[2] + hairExtra];
+  const hairC: V = [headC[0], headC[1] + 0.014, headC[2] + 0.01];
   const shoulderY = ey - 0.19;
   const shoulderZ = seat.z + 0.1;
   const torsoTop = shoulderY + 0.03;
   const torsoBottom = seat.floorY + seat.cushionY + 0.05;
+  const arm = seatDims(seat.type).armHeight;
+  const arms = [-1, 1].map((sd) => {
+    const onLap = v.pose === 'lap' && sd === 1;
+    const from: V = [seat.x + sd * (v.shoulder + 0.01), shoulderY - 0.02, shoulderZ];
+    const elbow: V = onLap ? [seat.x + sd * (v.shoulder + 0.02), seat.floorY + arm + 0.04, seat.z + 0.0] : [seat.x + sd * (v.shoulder + 0.05), seat.floorY + arm + 0.06, seat.z + 0.02];
+    const hand: V = onLap ? [seat.x + sd * 0.07, seat.floorY + seat.cushionY + 0.16, seat.z - 0.2] : [seat.x + sd * (v.shoulder + 0.04), seat.floorY + arm + 0.05, seat.z - 0.24];
+    return { from, elbow, hand };
+  });
   return {
     eye: ey,
     head: { c: headC, r: headR },
     hair: { c: hairC, r: hairR },
-    neck: { c: [headC[0], ey - 0.12, headC[2] + 0.04] as [number, number, number], r: 0.05, h: 0.1 },
-    shoulders: { c: [seat.x + v.lean * 0.5, shoulderY, shoulderZ] as [number, number, number], halfW: v.shoulder, r: 0.065 },
+    ears: [-1, 1].map((sd) => ({ c: add(headC, [sd * headR[0] * 0.96, -0.012, 0.006]), r: [0.016, 0.03, 0.022] as V })),
+    nose: { c: add(headC, [0, -0.02, -headR[2] * 0.97]), r: [0.014, 0.02, 0.018] as V },
+    longHair: v.hair === 'long' ? { c: add(headC, [0, -0.1, 0.06]), r: [0.082, 0.13, 0.04] as V } : null,
+    bun: v.hair === 'bun' ? { c: add(headC, [0, 0.055, 0.095]), r: [0.045, 0.042, 0.045] as V } : null,
+    visor: v.hair === 'cap' ? { c: add(headC, [0, 0.06, -0.125]), size: [0.16, 0.014, 0.08] as V } : null,
+    hood: v.hood && v.hair !== 'long' ? { c: [seat.x + v.lean * 0.5, ey - 0.13, headC[2] + 0.12] as V, r: [0.13, 0.075, 0.06] as V } : null,
+    neck: { c: [headC[0], ey - 0.12, headC[2] + 0.04] as V, r: 0.05, h: 0.1 },
+    shoulders: { c: [seat.x + v.lean * 0.5, shoulderY, shoulderZ] as V, halfW: v.shoulder, r: 0.065 },
     torso: {
-      min: [seat.x - v.shoulder + 0.04, torsoBottom, shoulderZ - 0.1] as [number, number, number],
-      max: [seat.x + v.shoulder - 0.04, torsoTop, shoulderZ + 0.12] as [number, number, number],
+      min: [seat.x - v.shoulder + 0.04, torsoBottom, shoulderZ - 0.1] as V,
+      max: [seat.x + v.shoulder - 0.04, torsoTop, shoulderZ + 0.12] as V,
     },
-    arms: [-1, 1].map((s) => ({
-      from: [seat.x + s * (v.shoulder + 0.01), shoulderY - 0.02, shoulderZ] as [number, number, number],
-      elbow: [seat.x + s * (v.shoulder + 0.05), seat.floorY + seatDims(seat.type).armHeight + 0.06, seat.z + 0.02] as [number, number, number],
-      hand: [seat.x + s * (v.shoulder + 0.04), seat.floorY + seatDims(seat.type).armHeight + 0.05, seat.z - 0.22] as [number, number, number],
-    })),
+    arms,
   };
 }
 
 export function personPrimitives(seat: Seat, v: PersonVariant): Primitive[] {
   const L = personLayout(seat, v);
   const sh = L.shoulders;
-  return [
+  const out: Primitive[] = [
     { kind: 'ellipsoid', c: L.hair.c, r: L.hair.r, tag: `head:${seat.id}` },
     { kind: 'ellipsoid', c: L.head.c, r: L.head.r, tag: `head:${seat.id}` },
     {
@@ -289,6 +312,18 @@ export function personPrimitives(seat: Seat, v: PersonVariant): Primitive[] {
     },
     { kind: 'box', min: L.torso.min, max: L.torso.max, tag: `body:${seat.id}` },
   ];
+  // вариации габаритов попадают в расчёт так же, как в рендер
+  if (L.bun) out.push({ kind: 'ellipsoid', c: L.bun.c, r: L.bun.r, tag: `head:${seat.id}` });
+  if (L.longHair) out.push({ kind: 'ellipsoid', c: L.longHair.c, r: L.longHair.r, tag: `head:${seat.id}` });
+  if (L.hood) out.push({ kind: 'ellipsoid', c: L.hood.c, r: L.hood.r, tag: `body:${seat.id}` });
+  if (L.visor)
+    out.push({
+      kind: 'box',
+      min: [L.visor.c[0] - L.visor.size[0] / 2, L.visor.c[1] - L.visor.size[1] / 2, L.visor.c[2] - L.visor.size[2] / 2],
+      max: [L.visor.c[0] + L.visor.size[0] / 2, L.visor.c[1] + L.visor.size[1] / 2, L.visor.c[2] + L.visor.size[2] / 2],
+      tag: `head:${seat.id}`,
+    });
+  return out;
 }
 
 export function seatBackPrimitive(seat: Seat): Primitive {

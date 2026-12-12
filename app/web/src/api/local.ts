@@ -128,13 +128,35 @@ async function hmac(data: string) {
   return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-function load(): DB | null {
-  try {
-    const raw = localStorage.getItem(KEY);
-    return raw ? (JSON.parse(raw) as DB) : null;
-  } catch {
-    return null;
-  }
+// Хранилище — IndexedDB: транзакции согласованы между вкладками (localStorage синхронизируется асинхронно
+// и под одновременной нагрузкой давал две брони на одно место).
+let idbPromise: Promise<IDBDatabase> | null = null;
+function idb(): Promise<IDBDatabase> {
+  if (!idbPromise)
+    idbPromise = new Promise((res, rej) => {
+      const r = indexedDB.open('rakurs-demo', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    });
+  return idbPromise;
+}
+async function load(): Promise<DB | null> {
+  const d = await idb();
+  return new Promise((res, rej) => {
+    const q = d.transaction('kv', 'readonly').objectStore('kv').get(KEY);
+    q.onsuccess = () => res((q.result as DB | undefined) ?? null);
+    q.onerror = () => rej(q.error);
+  });
+}
+async function save(db: DB): Promise<void> {
+  const d = await idb();
+  return new Promise((res, rej) => {
+    const t = d.transaction('kv', 'readwrite');
+    t.objectStore('kv').put(db, KEY);
+    t.oncomplete = () => res();
+    t.onerror = () => rej(t.error);
+  });
 }
 
 function fresh(): DB {
@@ -172,13 +194,13 @@ function emit(e: InventoryEvent) {
 
 async function withLock<T>(fn: (db: DB) => T | Promise<T>): Promise<T> {
   const run = async () => {
-    const db = load() ?? fresh();
+    const db = (await load()) ?? fresh();
     const events: InventoryEvent[] = [];
     (db as DB & { __events?: InventoryEvent[] }).__events = events;
     sweep(db);
     const result = await fn(db);
     delete (db as DB & { __events?: InventoryEvent[] }).__events;
-    localStorage.setItem(KEY, JSON.stringify(db));
+    await save(db); // запись завершена до снятия блокировки
     for (const e of events) emit(e);
     return result;
   };
@@ -869,15 +891,17 @@ export function createLocalApi(): Api {
       });
     },
     async resetDemo() {
-      localStorage.removeItem(KEY);
+      await withLock(async () => undefined);
+      const d = await idb();
+      d.transaction('kv', 'readwrite').objectStore('kv').delete(KEY);
     },
   };
   return api;
 }
 
 /** Локальный «почтовый ящик» (аналог Mailpit для статической версии). */
-export function localOutbox(): Mail[] {
-  return load()?.outbox ?? [];
+export async function localOutbox(): Promise<Mail[]> {
+  return (await load())?.outbox ?? [];
 }
 
 export function setDemoClock(on: boolean) {
@@ -885,6 +909,6 @@ export function setDemoClock(on: boolean) {
     db.demoClock = on;
   });
 }
-export function getDemoClock() {
-  return load()?.demoClock ?? true;
+export async function getDemoClock() {
+  return (await load())?.demoClock ?? true;
 }
