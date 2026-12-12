@@ -1,0 +1,11 @@
+import { launch, collectErrors } from '../browser.ts';
+const b = await launch();
+const p = await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+const errs = collectErrors(p);
+await p.goto('http://localhost:4173/kino/demo/hall');
+await p.waitForSelector('[data-seat="6-8"]', { timeout: 20000 });
+await p.click('[data-seat="6-8"]');
+await p.click('[data-testid="view-btn"]');
+await p.waitForSelector('[data-testid="seat-sheet"].open', { timeout: 10000 });
+console.log('pages build OK at', p.url(), 'errors:', errs.length ? errs : 'none');
+await b.close();

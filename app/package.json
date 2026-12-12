@@ -1,0 +1,28 @@
+{
+  "name": "rakurs",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "shared",
+    "web",
+    "server"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w web",
+    "build": "npm run build -w web",
+    "build:pages": "npm run build:pages -w web",
+    "preview": "npm run preview -w web",
+    "typecheck": "tsc -p shared && tsc -p web --noEmit && tsc -p server --noEmit",
+    "test": "node --import tsx --test shared/test/geometry.test.ts",
+    "test:e2e": "node --import tsx --test e2e/purchase.test.ts",
+    "shots": "node --import tsx e2e/tools/shots.mts",
+    "db:migrate": "npm run migrate -w server"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "playwright-core": "^1.66.0",
+    "tsx": "^4.23.15",
+    "typescript": "~5.8.3"
+  }
+}
